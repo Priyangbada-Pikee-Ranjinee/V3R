@@ -170,8 +170,8 @@ V3R is distributed under the **GNU General Public License v3.0 or later (GPL-3.0
 
 ## Authors
 
+- Shahriar Tanveer
+- Priyangbada Pikee Ranjinee
 - Muhammad As-Adur Rahman Sajid
 - Abu Bakor Siddik
-- Priyangbada Pikee Ranjinee
-- Shahriar Tanveer
 - Zeesad E Arham
