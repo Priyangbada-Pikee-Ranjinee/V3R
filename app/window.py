@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -28,6 +29,7 @@ from app.theme import BG, CARD, MUTED, PANEL, FlatButton, Segmented, StatTile, S
 REPO = Path(__file__).resolve().parents[1]
 SETTINGS_FILE = REPO / "app_settings.json"
 _POLL_MS, _REDRAW_MS = 200, 600
+_START_GUARD_S = 3.0  # clicks this soon after START are ignored, so a double-click cannot stop the run
 _COLUMNS = (
     ("type", "TYPE", 90),
     ("id", "ID", 45),
@@ -57,13 +59,16 @@ class V3RApp:
         self.settings = AppSettings.load(SETTINGS_FILE)
         self.runner = RunController(REPO, sys.executable)
         self.live, self.dirty, self.active = LiveRun(), False, False
+        self.started_at = 0.0
         self.selected: int | None = None
         self.transform: MapTransform | None = None
         self.last_run: Path | None = None
         theme.apply(root)
-        root.title("V3R  -  Drone Rescue Mapper")
-        root.geometry("1280x800")
-        root.minsize(1100, 700)
+        root.title("V3R  -  Drone Rescue Mapper  |  Developed by Priyangbada Pikee Ranjinee")
+        root.geometry(_fit_geometry(root))
+        root.minsize(980, 600)
+        if os.name == "nt":
+            root.state("zoomed")  # maximised: fits any screen size and Windows display scaling
         root.protocol("WM_DELETE_WINDOW", self.close)
         self._build_header()
         body = tk.Frame(root, bg=BG)
@@ -82,30 +87,32 @@ class V3RApp:
         titles.pack(side="left", padx=12)
         label(titles, "RESCUE MAPPER", 13, theme.TEXT, True, bg=BG).pack(anchor="w")
         label(titles, "Drone video  →  3D map  →  people & animals located", 9, MUTED, bg=BG).pack(anchor="w")
+        label(titles, "Developed by Priyangbada Pikee Ranjinee", 9, theme.ACCENT, True, bg=BG).pack(anchor="w")
         self.pill = StatusPill(header)
         self.pill.pack(side="right")
+        status = tk.Frame(header, bg=BG)
+        status.pack(side="right", padx=(0, 14))
+        self.state_label = label(status, "Ready", 10, theme.TEXT, True, bg=BG, anchor="e")
+        self.state_label.pack(fill="x")
+        self.text_label = label(
+            status, "Choose a video, then press START.", 9, MUTED, bg=BG, anchor="e", wraplength=560, justify="right"
+        )
+        self.text_label.pack(fill="x")
 
     def _build_sidebar(self, side: tk.Frame) -> None:
         side.pack(side="left", fill="y", padx=(0, 16))
         side.pack_propagate(False)
         self._build_source(card(side, "1", "Video source"))
         self._build_settings(card(side, "2", "Settings"))
-        self.start_button = FlatButton(side, _START, self.toggle, _GREEN, _GREEN_HOVER, size=13, bold=True, pady=14)
-        self.start_button.pack(fill="x", pady=(0, 10))
-        status = card(side, "", "Status")
-        self.state_label = label(status, "Ready", 11, theme.TEXT, True, bg=CARD)
-        self.state_label.pack(fill="x")
-        self.text_label = label(
-            status, "Choose a video, then press START.", 9, MUTED, bg=CARD, wraplength=290, justify="left"
-        )
-        self.text_label.pack(fill="x", pady=(2, 0))
-        FlatButton(side, "Open in Blender  (3D view)", self.open_blender, _BLUE, _BLUE_HOVER, bold=True, pady=9).pack(
+        self.start_button = FlatButton(side, _START, self.toggle, _GREEN, _GREEN_HOVER, size=13, bold=True, pady=12)
+        self.start_button.pack(fill="x", pady=(0, 8))
+        FlatButton(side, "Open in Blender  (3D view)", self.open_blender, _BLUE, _BLUE_HOVER, bold=True, pady=8).pack(
             fill="x", pady=(0, 6)
         )
         row = tk.Frame(side, bg=BG)
-        row.pack(fill="x")
-        FlatButton(row, "Results folder", self.open_folder, pady=7).pack(side="left", fill="x", expand=True)
-        FlatButton(row, "Blender location", self.choose_blender, pady=7).pack(
+        row.pack(fill="x", pady=(0, 10))
+        FlatButton(row, "Results folder", self.open_folder, pady=6).pack(side="left", fill="x", expand=True)
+        FlatButton(row, "Blender location", self.choose_blender, pady=6).pack(
             side="left", fill="x", expand=True, padx=(6, 0)
         )
 
@@ -210,11 +217,14 @@ class V3RApp:
         self.root.after(0, lambda: self.stream_label.config(text=("● " if ok else "✕ ") + message, fg=colour))
 
     def toggle(self) -> None:
-        if self.active and self.runner.is_running():
+        if not (self.active and self.runner.is_running()):
+            self.start()
+            return
+        if time.monotonic() - self.started_at < _START_GUARD_S:
+            return
+        if messagebox.askyesno("V3R", "Stop mapping now?\n\nEverything found so far is kept in the results folder."):
             self.runner.stop()
             self._status("stopping", "Finishing the report ...")
-        else:
-            self.start()
 
     def start(self) -> None:
         self._collect()
@@ -239,7 +249,7 @@ class V3RApp:
         for tile in self.tiles.values():
             tile.set(0)
         self.last_run = self.runner.start(config, REPO / "runs")
-        self.active = True
+        self.active, self.started_at = True, time.monotonic()
         self.start_button.config(text=_STOP)
         self.start_button.recolour(_RED, _RED_HOVER)
         self._status("starting", "Starting ... the first run downloads the 3D model (a few minutes).")
@@ -248,6 +258,13 @@ class V3RApp:
         folder = self.last_run or self._newest_run()
         if folder is None:
             messagebox.showinfo("V3R", "No run yet. Press START first.")
+            return
+        if not list((folder / "cloud").glob("window_*.npz")):
+            messagebox.showinfo(
+                "V3R",
+                "No 3D map in this run yet.\n\nWait until the status says MAPPING and the live map "
+                "shows points, then press 'Open in Blender' again.",
+            )
             return
         blender = self.settings.blender or blender_link.find_blender()
         if not blender:
@@ -387,6 +404,13 @@ class V3RApp:
     def _short(path: str) -> str:
         name = os.path.basename(path)
         return name if len(name) <= 42 else name[:39] + "..."
+
+
+def _fit_geometry(root: tk.Tk) -> str:
+    """Return a window size that fits the screen (leaving room for the taskbar)."""
+    width = min(1280, root.winfo_screenwidth() - 40)
+    height = min(800, root.winfo_screenheight() - 80)
+    return f"{width}x{height}+10+10"
 
 
 def _open_path(path: Path) -> None:
