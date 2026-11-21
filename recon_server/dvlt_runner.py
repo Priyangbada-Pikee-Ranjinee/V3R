@@ -32,11 +32,13 @@ class DvltRunner:
         install_flex_attention_shim()
         try:
             import torch
+            from accelerate import PartialState
             from dvlt.model.dvlt.model import DVLT
         except ImportError as exc:
             raise RunnerError(
                 f"Deja View is not installed in this environment: {exc} (run scripts/setup_windows.ps1)"
             ) from exc
+        PartialState(cpu=True)  # dvlt's loader logs via accelerate, which needs its state initialised first
         self._torch = torch
         self.device = _device(device_name)
         self.device_label = f"{device_name}:{self.device}"

@@ -10,3 +10,7 @@ models/*.pt
 .pytest_cache/
 .ruff_cache/
 app_settings.json
+
+*.pt
+speed_test_results.txt
+last_run_messages.txt
