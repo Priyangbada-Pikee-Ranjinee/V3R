@@ -51,6 +51,7 @@ class AppSettings:
             "dvlt_device": self.device,
             "compute_backend": "directml" if self.device == "directml" else "cpu_reference",
             "flight_altitude_m": float(self.altitude_m),
+            "debug_artifacts": "on",  # boxed keyframes feed the Camera view
         }
 
 

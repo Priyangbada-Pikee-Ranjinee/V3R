@@ -64,6 +64,11 @@ def apply(root: tk.Tk) -> None:
     style.configure("Treeview.Heading", background=PANEL, foreground=MUTED, relief="flat", font=(FONT, 9, "bold"))
     style.map("Treeview", background=[("selected", "#2b3b52")], foreground=[("selected", "#ffffff")])
     style.map("Treeview.Heading", background=[("active", CARD)])
+    style.configure("TNotebook", background=CARD, borderwidth=0, tabmargins=(8, 6, 8, 0))
+    style.configure(
+        "TNotebook.Tab", background=PANEL, foreground=MUTED, padding=(12, 5), borderwidth=0, font=(FONT, 9, "bold")
+    )
+    style.map("TNotebook.Tab", background=[("selected", ACCENT)], foreground=[("selected", "#ffffff")])
     style.configure("Vertical.TScrollbar", background=CARD, arrowcolor=MUTED, bordercolor=PANEL)
 
 

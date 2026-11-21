@@ -46,6 +46,15 @@ class MapTransform:
 
 
 @dataclass(frozen=True)
+class View:
+    """A user zoom/pan: world point at the image centre and zoom relative to fit-all (1 = fit)."""
+
+    cx: float
+    cy: float
+    zoom: float
+
+
+@dataclass(frozen=True)
 class Pin:
     """One target pin to draw."""
 
@@ -66,6 +75,12 @@ def fit(points: NDArray[np.float32], extra: list[tuple[float, float]], width: in
     return MapTransform(scale, x0, y0, height)
 
 
+def zoomed(base: MapTransform, view: View, width: int, height: int) -> MapTransform:
+    """Return the transform that shows view.cx/cy at the centre at view.zoom times the fit-all scale."""
+    scale = base.scale * view.zoom
+    return MapTransform(scale, view.cx - width / (2 * scale), view.cy - height / (2 * scale), height)
+
+
 def render(
     points: NDArray[np.float32],
     colors: NDArray[np.uint8],
@@ -74,11 +89,14 @@ def render(
     size: tuple[int, int],
     selected: int | None = None,
     units: str = "m",
+    view: View | None = None,
 ) -> tuple[NDArray[np.uint8], MapTransform]:
     """Return the BGR map image and its transform."""
     width, height = size
     image = np.full((height, width, 3), _BACKGROUND, dtype=np.uint8)
     transform = fit(points, [(p.x, p.y) for p in pins] + [tuple(c[:2]) for c in path], width, height)
+    if view is not None:
+        transform = zoomed(transform, view, width, height)
     if not len(points) and not pins:
         _centred_text(image, "Waiting for the first 3D window...")
         return image, transform

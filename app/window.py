@@ -8,20 +8,19 @@ Left: video, settings, start, status. Right: live counters, top-down map and the
 
 from __future__ import annotations
 
-import base64
 import os
 import subprocess
 import sys
 import threading
 import time
 import tkinter as tk
+from collections.abc import Callable
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-import cv2
-
 from app import blender_link, theme
-from app.map_render import MapTransform, nearest_pin, render
+from app.image_panel import ImagePanel, newest_boxed_frame
+from app.map_view import MapView
 from app.runner import RunController, probe
 from app.state import AppSettings, LiveRun
 from app.theme import BG, CARD, MUTED, PANEL, FlatButton, Segmented, StatTile, StatusPill, card, label
@@ -29,6 +28,7 @@ from app.theme import BG, CARD, MUTED, PANEL, FlatButton, Segmented, StatTile, S
 REPO = Path(__file__).resolve().parents[1]
 SETTINGS_FILE = REPO / "app_settings.json"
 _POLL_MS, _REDRAW_MS = 200, 600
+_STATUS_MAX_CHARS = 90  # one line only: a wrapping status would push the map down
 _START_GUARD_S = 3.0  # clicks this soon after START are ignored, so a double-click cannot stop the run
 _COLUMNS = (
     ("type", "TYPE", 90),
@@ -58,13 +58,12 @@ class V3RApp:
         self.root, self.extra_config = root, extra_config or {}
         self.settings = AppSettings.load(SETTINGS_FILE)
         self.runner = RunController(REPO, sys.executable)
-        self.live, self.dirty, self.active = LiveRun(), False, False
+        self.live, self.active = LiveRun(), False
         self.started_at = 0.0
         self.selected: int | None = None
-        self.transform: MapTransform | None = None
         self.last_run: Path | None = None
         theme.apply(root)
-        root.title("V3R  -  Drone Rescue Mapper  |  Developed by Priyangbada Pikee Ranjinee")
+        root.title("V3R  -  Drone Rescue Mapper")
         root.geometry(_fit_geometry(root))
         root.minsize(980, 600)
         if os.name == "nt":
@@ -75,6 +74,8 @@ class V3RApp:
         body.pack(fill="both", expand=True, padx=16, pady=(0, 16))
         self._build_sidebar(tk.Frame(body, bg=BG, width=340))
         self._build_main(tk.Frame(body, bg=BG))
+        credit = label(root, "Developed by Priyangbada Pikee Ranjinee", 8, MUTED, bg=BG)
+        credit.place(relx=1.0, rely=1.0, anchor="se", x=-16, y=-1)
         root.after(_POLL_MS, self._poll)
         root.after(_REDRAW_MS, self._redraw)
 
@@ -87,16 +88,13 @@ class V3RApp:
         titles.pack(side="left", padx=12)
         label(titles, "RESCUE MAPPER", 13, theme.TEXT, True, bg=BG).pack(anchor="w")
         label(titles, "Drone video  →  3D map  →  people & animals located", 9, MUTED, bg=BG).pack(anchor="w")
-        label(titles, "Developed by Priyangbada Pikee Ranjinee", 9, theme.ACCENT, True, bg=BG).pack(anchor="w")
         self.pill = StatusPill(header)
         self.pill.pack(side="right")
         status = tk.Frame(header, bg=BG)
         status.pack(side="right", padx=(0, 14))
         self.state_label = label(status, "Ready", 10, theme.TEXT, True, bg=BG, anchor="e")
         self.state_label.pack(fill="x")
-        self.text_label = label(
-            status, "Choose a video, then press START.", 9, MUTED, bg=BG, anchor="e", wraplength=560, justify="right"
-        )
+        self.text_label = label(status, "Choose a video, then press START.", 9, MUTED, bg=BG, anchor="e")
         self.text_label.pack(fill="x")
 
     def _build_sidebar(self, side: tk.Frame) -> None:
@@ -168,34 +166,58 @@ class V3RApp:
 
     def _build_map(self, frame: tk.Frame) -> None:
         frame.pack(fill="both", expand=True)
-        head = tk.Frame(frame, bg=CARD)
-        head.pack(fill="x", padx=12, pady=(10, 6))
-        label(head, "LIVE MAP", 11, theme.TEXT, True, bg=CARD).pack(side="left")
-        label(head, "  top view", 9, MUTED, bg=CARD).pack(side="left")
-        legend = [*theme.CATEGORY_HEX.items(), ("drone path", "#ffe65a")]
-        for name, colour in reversed(legend):
-            label(head, f"  {name.capitalize()}", 9, MUTED, bg=CARD).pack(side="right")
-            tk.Frame(head, bg=colour, width=10, height=10).pack(side="right", pady=4, padx=(14, 0))
-        self.map_label = tk.Label(frame, bg="#0f1419", cursor="crosshair")
-        self.map_label.pack(fill="both", expand=True, padx=1, pady=(0, 1))
-        self.map_label.bind("<Button-1>", self._click_map)
-        self.map_label.bind("<Configure>", lambda _e: setattr(self, "dirty", True))
+        self.tabs = ttk.Notebook(frame)
+        self.tabs.pack(fill="both", expand=True)
+        map_tab, camera_tab = tk.Frame(self.tabs, bg=CARD), tk.Frame(self.tabs, bg=CARD)
+        self.tabs.add(map_tab, text="  LIVE MAP  ")
+        self.tabs.add(camera_tab, text="  CAMERA VIEW  ")
+        head = tk.Frame(map_tab, bg=CARD)
+        head.pack(fill="x", padx=10, pady=(6, 4))
+        self.map = MapView(map_tab, self._pick_target)
+        for text, command in (
+            ("Fit", lambda: self.map.fit()),
+            ("-", lambda: self.map.zoom_centre(0.8)),
+            ("+", lambda: self.map.zoom_centre(1.25)),
+        ):
+            FlatButton(head, text, command, theme.LINE, "#36475a", bold=True, padx=9, pady=1).pack(
+                side="left", padx=(0, 4)
+            )
+        label(head, "  wheel = zoom   drag = move   click legend = show/hide", 8, MUTED, bg=CARD).pack(side="left")
+        self.legend: dict[str, tk.Label] = {}
+        for name, colour in reversed(list(theme.CATEGORY_HEX.items())):
+            chip = tk.Label(
+                head, text=f"■ {name.capitalize()}", fg=colour, bg=CARD, cursor="hand2", font=(theme.FONT, 9, "bold")
+            )
+            chip.pack(side="right", padx=(10, 0))
+            chip.bind("<Button-1>", self._legend_handler(name))
+            self.legend[name] = chip
+        self.camera = ImagePanel(
+            camera_tab, "The latest video frame with detection boxes appears here during a run.", CARD
+        )
 
     def _build_table(self, frame: tk.Frame) -> None:
         frame.pack(fill="x", pady=(10, 0))
         head = tk.Frame(frame, bg=CARD)
-        head.pack(fill="x", padx=12, pady=(10, 6))
+        head.pack(fill="x", padx=12, pady=(8, 4))
         label(head, "RESCUE TARGETS", 11, theme.TEXT, True, bg=CARD).pack(side="left")
-        label(head, "click = show on map     double-click = open photo", 9, MUTED, bg=CARD).pack(side="right")
-        self.table = ttk.Treeview(frame, columns=[c[0] for c in _COLUMNS], show="headings", height=6)
+        label(head, "click = photo + highlight     double-click = zoom map to it", 9, MUTED, bg=CARD).pack(side="right")
+        body = tk.Frame(frame, bg=CARD)
+        body.pack(fill="x")
+        preview = tk.Frame(body, bg=CARD, width=230, height=170)
+        preview.pack(side="right", fill="y", padx=(6, 1), pady=(0, 1))
+        preview.pack_propagate(False)
+        self.photo = ImagePanel(preview, "Select a target\nto see its photo", CARD)
+        self.photo.label.config(cursor="hand2")
+        self.photo.label.bind("<Button-1>", self._open_photo)
+        self.table = ttk.Treeview(body, columns=[c[0] for c in _COLUMNS], show="headings", height=6)
         for key, title, width in _COLUMNS:
             self.table.heading(key, text=title)
             self.table.column(key, width=width, anchor="center")
         for category, colour in theme.CATEGORY_HEX.items():
             self.table.tag_configure(category, foreground=colour)
-        self.table.pack(fill="x", padx=1, pady=(0, 1))
+        self.table.pack(side="left", fill="x", expand=True, padx=1, pady=(0, 1))
         self.table.bind("<<TreeviewSelect>>", self._select_row)
-        self.table.bind("<Double-1>", self._open_snapshot)
+        self.table.bind("<Double-1>", self._zoom_to_row)
 
     # ---------- actions ----------
     def choose_video(self) -> None:
@@ -244,7 +266,8 @@ class V3RApp:
             "detector_model": detector,
             "settings": settings,
         }
-        self.live, self.selected, self.dirty = LiveRun(), None, True
+        self.live, self.selected = LiveRun(), None
+        self.map.fit()
         self.table.delete(*self.table.get_children())
         for tile in self.tiles.values():
             tile.set(0)
@@ -297,6 +320,7 @@ class V3RApp:
     def _poll(self) -> None:
         for message in self.runner.poll():
             self._apply(message)
+        self._update_camera()
         if self.active and not self.runner.is_running():
             self.active = False
             self.start_button.config(text=_START)
@@ -316,10 +340,10 @@ class V3RApp:
             self.tiles["windows"].set(f"{message['windows_done']}" + (f"  (+{rejected}✕)" if rejected else ""))
         elif kind == "cloud":
             self.live.add_cloud(str(message["file"]))
-            self.dirty = True
+            self.map.mark()
         elif kind == "target_upsert":
             self._upsert_row(message)
-            self.dirty = True
+            self.map.mark()
         elif kind == "error":
             self._status("failed", f"{message.get('code')}: {message.get('message')}")
 
@@ -346,39 +370,52 @@ class V3RApp:
         self.tiles["other"].set(len(counts) - counts.count("human") - counts.count("animal"))
 
     def _redraw(self) -> None:
-        if self.dirty:
+        if self.map.dirty:
             self._draw_map()
         self.root.after(_REDRAW_MS, self._redraw)
 
     def _draw_map(self) -> None:
-        width, height = max(self.map_label.winfo_width() - 2, 200), max(self.map_label.winfo_height() - 2, 150)
-        points, colors, path = self.live.arrays()
-        image, self.transform = render(
-            points, colors, path, self.live.pins(), (width, height), self.selected, self.live.units or "m"
-        )
-        ok, png = cv2.imencode(".png", image)
-        if ok:
-            self.map_photo = tk.PhotoImage(data=base64.b64encode(png.tobytes()).decode("ascii"), format="png")
-            self.map_label.config(image=self.map_photo)
-        self.dirty = False
+        self.map.draw(self.live, self.selected)
 
-    def _click_map(self, event: tk.Event) -> None:
-        if self.transform is None:
-            return
-        tid = nearest_pin(self.live.pins(), self.transform, event.x, event.y)
-        if tid is not None and self.table.exists(str(tid)):
+    def _update_camera(self) -> None:
+        frame = newest_boxed_frame(self.last_run) if self.active else None
+        if frame is not None and frame != self.camera.path:
+            index = frame.stem.replace("frame_", "").lstrip("0") or "0"
+            self.camera.show(frame, f"latest keyframe: video frame {index}   (boxes = AI detections)")
+
+    def _pick_target(self, tid: int) -> None:
+        if self.table.exists(str(tid)):
             self.table.selection_set(str(tid))
             self.table.see(str(tid))
+
+    def _legend_handler(self, name: str) -> Callable[[object], None]:
+        return lambda _event: self._toggle_category(name)
+
+    def _open_photo(self, _event: object) -> None:
+        if self.photo.path is not None:
+            _open_path(self.photo.path)
+
+    def _toggle_category(self, name: str) -> None:
+        hidden = self.map.hidden
+        hidden.symmetric_difference_update({name})
+        self.legend[name].config(fg=theme.LINE if name in hidden else theme.CATEGORY_HEX[name])
+        self.map.mark()
 
     def _select_row(self, _event: object) -> None:
         chosen = self.table.selection()
         self.selected = int(chosen[0]) if chosen else None
-        self.dirty = True
+        self.map.mark()
+        if self.selected is not None:
+            t = self.live.targets[self.selected]
+            caption = f"{str(t['category']).upper()} {self.selected}  ·  seen {t['sightings']}x  ·  click = full size"
+            self.photo.show(Path(str(t["snapshot"])), caption)
 
-    def _open_snapshot(self, _event: object) -> None:
-        chosen = self.table.selection()
-        if chosen:
-            _open_path(Path(str(self.live.targets[int(chosen[0])]["snapshot"])))
+    def _zoom_to_row(self, _event: object) -> None:
+        if self.selected is None:
+            return
+        t = self.live.targets[self.selected]
+        self.tabs.select(0)
+        self.map.focus(float(t["x"]), float(t["y"]))  # type: ignore[arg-type]
 
     # ---------- helpers ----------
     def _status(self, state: str, text: str) -> None:
@@ -386,7 +423,8 @@ class V3RApp:
         self.state_label.config(
             text=state.replace("_", " ").capitalize(), fg=theme.STATE_COLOURS.get(state, theme.TEXT)
         )
-        self.text_label.config(text=text)
+        short = text if len(text) <= _STATUS_MAX_CHARS else text[: _STATUS_MAX_CHARS - 3] + "..."
+        self.text_label.config(text=short)
 
     def _collect(self) -> None:
         self.settings.stream = self.stream_var.get().strip()
