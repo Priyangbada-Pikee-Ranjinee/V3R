@@ -78,20 +78,21 @@ def label(
 ) -> tk.Label:
     """Return a themed text label."""
     weight = "bold" if bold else "normal"
-    return tk.Label(parent, text=text, fg=colour, bg=bg, font=(FONT, size, weight), anchor="w", **kwargs)
+    kwargs.setdefault("anchor", "w")
+    return tk.Label(parent, text=text, fg=colour, bg=bg, font=(FONT, size, weight), **kwargs)
 
 
 def card(parent: tk.Misc, step: str, title: str) -> tk.Frame:
     """Return a rounded-looking card with a numbered header; pack children into the returned body."""
     outer = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=LINE)
-    outer.pack(fill="x", pady=(0, 10))
+    outer.pack(fill="x", pady=(0, 8))
     head = tk.Frame(outer, bg=CARD)
-    head.pack(fill="x", padx=12, pady=(10, 4))
+    head.pack(fill="x", padx=12, pady=(8, 3))
     if step:
         tk.Label(head, text=step, bg=ACCENT, fg="white", font=(FONT, 9, "bold"), width=2).pack(side="left")
     label(head, title, 11, TEXT, True, bg=CARD).pack(side="left", padx=(8 if step else 0, 0))
     body = tk.Frame(outer, bg=CARD)
-    body.pack(fill="x", padx=12, pady=(0, 12))
+    body.pack(fill="x", padx=12, pady=(0, 10))
     return body
 
 
