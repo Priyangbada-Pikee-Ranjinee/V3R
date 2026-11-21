@@ -28,7 +28,7 @@ Step "2/5 torch-directml (pins torch 2.4.1) for Deja View on the RX 5700 XT"
 & $Py -m pip install "torch-directml==0.2.5.dev240914" "torchvision==0.19.1"
 
 Step "3/5 ONNX Runtime DirectML + OpenCV for YOLO and video"
-& $Py -m pip install onnxruntime-directml opencv-python numpy
+& $Py -m pip install onnxruntime-directml "opencv-python<5" numpy
 
 Step "4/5 Deja View (nv-tlabs/dvlt) without its torch==2.5.1 pin, then its inference dependencies"
 & $Py -m pip install --no-deps "git+https://github.com/nv-tlabs/dvlt.git"

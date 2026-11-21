@@ -14,7 +14,3 @@ app_settings.json
 *.pt
 speed_test_results.txt
 last_run_messages.txt
-
-*.pt
-speed_test_results.txt
-last_run_messages.txt
