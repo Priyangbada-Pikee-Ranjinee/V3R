@@ -160,10 +160,22 @@ def marker_mesh(category):
 
 
 def category_material(category):
-    """Return the solid-colour material of one target category."""
+    """Return the glowing material of one target category (coloured in Solid and Material Preview)."""
     name = f"V3R_{category}"
-    material = bpy.data.materials.get(name) or bpy.data.materials.new(name)
-    material.diffuse_color = CATEGORY_COLORS.get(category, FALLBACK_COLOR)
+    material = bpy.data.materials.get(name)
+    if material is not None:
+        return material
+    colour = CATEGORY_COLORS.get(category, FALLBACK_COLOR)
+    material = bpy.data.materials.new(name)
+    material.diffuse_color = colour
+    if material.node_tree is None:  # Blender < 5 needs nodes switched on
+        material.use_nodes = True
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    nodes.clear()
+    emission, output = nodes.new("ShaderNodeEmission"), nodes.new("ShaderNodeOutputMaterial")
+    emission.inputs["Color"].default_value = colour
+    emission.inputs["Strength"].default_value = 1.0  # higher strengths clip orange to yellow
+    links.new(emission.outputs["Emission"], output.inputs["Surface"])
     return material
 
 

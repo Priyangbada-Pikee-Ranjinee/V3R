@@ -16,6 +16,7 @@ from bpy.types import Scene
 from .operators.load_run import V3R_OT_LoadRun
 from .operators.presets import V3R_OT_ApplyPreset
 from .operators.reconstruction import V3R_OT_ToggleReconstruction
+from .operators.rescue import V3R_OT_ClearRoute, V3R_OT_PlanRoute
 from .operators.select_video import V3R_OT_SelectVideo
 from .operators.targets import (
     V3R_OT_ClearResults,
@@ -42,6 +43,8 @@ _CLASSES = (
     V3R_OT_ProbeStream,
     V3R_OT_ApplyPreset,
     V3R_OT_LoadRun,
+    V3R_OT_PlanRoute,
+    V3R_OT_ClearRoute,
     V3R_UL_targets,
     V3R_PT_MainPanel,
 )

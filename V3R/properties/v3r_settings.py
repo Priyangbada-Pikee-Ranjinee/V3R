@@ -17,6 +17,13 @@ def _point_size_changed(self, context):
     scene_applier.set_point_size(self.point_size)
 
 
+def _flood_changed(self, context):
+    from ..services import rescue_tools
+
+    below = rescue_tools.set_flood_level(self)
+    self.flood_summary = f"{below} people below the water level" if self.show_flood else ""
+
+
 def _stream_link_changed(self, context):
     from ..services import stream_probe
 
@@ -101,6 +108,10 @@ class V3RSettings(PropertyGroup):
     )
     point_size: FloatProperty(name="Point Size", default=0.15, min=0.0001, soft_max=2.0, update=_point_size_changed)
     marker_size: FloatProperty(name="Marker Size", default=3.0, min=0.01, soft_max=20.0)
+    show_flood: BoolProperty(name="Show Flood Level", default=False, update=_flood_changed)
+    flood_level: FloatProperty(name="Water Level", default=0.5, soft_min=-5.0, soft_max=20.0, step=10, update=_flood_changed)
+    flood_summary: StringProperty(name="Flood Summary", default="")
+    route_summary: StringProperty(name="Route Summary", default="")
 
     # Run state written by the timer (read-only in the UI)
     state: StringProperty(name="State", default="idle")

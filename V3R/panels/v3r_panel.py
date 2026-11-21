@@ -35,6 +35,7 @@ class V3R_PT_MainPanel(Panel):
         self._draw_source(layout, settings)
         self._draw_status(layout, settings)
         self._draw_targets(layout, settings)
+        self._draw_rescue_tools(layout, settings)
         self._draw_settings(layout, settings)
 
     def _draw_source(self, layout, settings):
@@ -86,6 +87,26 @@ class V3R_PT_MainPanel(Panel):
             row = body.row(align=True)
             row.operator("v3r.focus_target", text="Focus", icon="VIEWZOOM").target_id = item.target_id
             row.operator("v3r.open_snapshot", text="Snapshot", icon="IMAGE_DATA")
+
+    def _draw_rescue_tools(self, layout, settings):
+        header, body = layout.panel("V3R_PT_rescue_tools", default_closed=False)
+        header.label(text="Rescue Tools", icon="TRACKING")
+        if not body:
+            return
+        row = body.row(align=True)
+        row.operator("v3r.plan_route", text="Plan Route (people)", icon="CURVE_PATH").include_animals = False
+        row.operator("v3r.plan_route", text="+ Animals").include_animals = True
+        row.operator("v3r.clear_route", text="", icon="X")
+        if settings.route_summary:
+            body.label(text=settings.route_summary, icon="INFO")
+        row = body.row(align=True)
+        row.prop(settings, "show_flood", text="Flood Level", icon="MOD_OCEAN", toggle=True)
+        sub = row.row(align=True)
+        sub.enabled = settings.show_flood
+        sub.prop(settings, "flood_level", text=f"Water ({settings.units or 'units'})")
+        if settings.flood_summary:
+            body.label(text=settings.flood_summary, icon="ERROR")
+        body.label(text="Measure distances: Measure tool (ruler) in the left toolbar", icon="DRIVER_DISTANCE")
 
     def _draw_settings(self, layout, settings):
         header, body = layout.panel("V3R_PT_settings_panel", default_closed=True)
